@@ -1,13 +1,14 @@
 {
   "name": "@aprj.dev/lassen-cli",
-  "version": "0.2.1",
-  "description": "Connect to a Lassen business and configure its AI receptionist.",
+  "version": "0.2.2",
+  "description": "Configure a Lassen AI receptionist and prepare booking hours with the CLI or a local MCP server.",
   "type": "module",
   "bin": {
     "lassen": "lassen.mjs"
   },
   "files": [
-    "lassen.mjs"
+    "lassen.mjs",
+    "README.md"
   ],
   "engines": {
     "bun": "1.4.5"
