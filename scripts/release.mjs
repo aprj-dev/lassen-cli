@@ -24,7 +24,7 @@ export function assertManifest(value) {
   assert.deepEqual(value.engines, { bun: '1.4.5' });
   assert.equal(value.type, 'module');
   assert.deepEqual(value.bin, { lassen: 'lassen.mjs' });
-  assert.deepEqual(value.files, ['lassen.mjs']);
+  assert.deepEqual(value.files, ['lassen.mjs', 'README.md']);
   for (const key of ['private', 'scripts', 'dependencies', 'optionalDependencies', 'bundledDependencies']) {
     assert.ok(!Object.hasOwn(value, key), 'Unexpected package field: ' + key);
   }
@@ -38,7 +38,10 @@ export function sha256(bytes) {
 export function checkArchive(bytes, expected, bundleHash) {
   const tar = (...args) => execFileSync('tar', args, { input: bytes, maxBuffer: 8 * 1024 * 1024 });
   const members = tar('-tzf', '-').toString().trimEnd().split('\n').sort();
-  assert.deepEqual(members, ['package/lassen.mjs', 'package/package.json']);
+  assert.deepEqual(members, ['package/README.md', 'package/lassen.mjs', 'package/package.json']);
+  const readme = readFileSync(new URL('../packages/lassen-cli/README.md', import.meta.url));
+  assert.ok(readme.length && tar('-xOzf', '-', 'package/README.md').equals(readme),
+    'The packaged README must match the reviewed package guide.');
   const metadata = JSON.parse(tar('-xOzf', '-', 'package/package.json'));
   assertManifest(metadata);
   assert.deepEqual(metadata, expected);

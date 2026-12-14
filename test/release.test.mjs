@@ -43,16 +43,27 @@ test('refuse a different source, install hooks, unexpected files and missing pro
 
 test('review the contents of the actual tarball, including duplicates and changed bytes', async () => {
   const tar = await Bun.file('dist/lassen-cli.tgz').arrayBuffer();
+  const readme = execFileSync('tar', ['-xOzf', '-', 'package/README.md'], { input: new Uint8Array(tar), encoding: 'utf8' });
+  assert.equal(readme, await Bun.file('packages/lassen-cli/README.md').text());
+  assert.match(readme, /bun install -g @aprj\.dev\/lassen-cli/);
+  assert.match(readme, /lassen login --read-only/);
+  assert.match(readme, /lassen mcp/);
   const hash = checkArchive(new Uint8Array(tar), manifest);
   assert.match(hash, /^[a-f0-9]{64}$/);
   const root = mkdtempSync(join(tmpdir(), 'lassen-archive-'));
   try {
     mkdirSync(join(root, 'package'));
-    const members = ['package/package.json', 'package/lassen.mjs'];
+    const members = ['package/package.json', 'package/lassen.mjs', 'package/README.md'];
     writeFileSync(join(root, members[0]), JSON.stringify(manifest));
     writeFileSync(join(root, members[1]), '#!/usr/bin/env bun\n');
     writeFileSync(join(root, 'package/.env'), 'example');
-    for (const extra of ['package/.env', members[0]]) {
+    const pack = files => execFileSync('tar', ['-czf', '-', '-C', root, ...files]);
+    assert.throws(() => checkArchive(pack(members.slice(0, 2)), manifest), assert.AssertionError);
+    writeFileSync(join(root, members[2]), 'Replaced guide');
+    assert.throws(() => checkArchive(pack(members), manifest), /README/);
+    writeFileSync(join(root, members[2]), readme);
+    assert.doesNotThrow(() => checkArchive(pack(members), manifest));
+    for (const extra of ['package/.env', members[0], members[2]]) {
       const archive = execFileSync('tar', ['-czf', '-', '-C', root, ...members, extra]);
       assert.throws(() => checkArchive(archive, manifest), assert.AssertionError);
     }

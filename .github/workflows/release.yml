@@ -80,9 +80,10 @@ jobs:
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]
           printf '%s  lassen-cli.tgz\n' "$EXPECTED_SHA" | sha256sum --check
-          diff -u <(printf 'package/lassen.mjs\npackage/package.json\n') <(tar -tzf lassen-cli.tgz | LC_ALL=C sort)
+          diff -u <(printf 'package/README.md\npackage/lassen.mjs\npackage/package.json\n') <(tar -tzf lassen-cli.tgz | LC_ALL=C sort)
           tar -xOzf lassen-cli.tgz package/package.json | jq -e --arg version "$VERSION" '
             .name == "@aprj.dev/lassen-cli" and .version == $version and
+            .files == ["lassen.mjs", "README.md"] and
             .repository.url == "git+https://github.com/aprj-dev/lassen-cli.git" and
             .publishConfig == {access:"public", registry:"https://registry.npmjs.org/", provenance:true} and
             (.scripts == null)

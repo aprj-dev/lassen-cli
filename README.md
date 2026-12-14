@@ -42,6 +42,8 @@ For price estimates, model comparisons and setup help, connect to the [public MC
 
 ## Build and test
 
+The [package README](packages/lassen-cli/README.md) ships on npm with the executable and manifest. Keep it aligned with the [Lassen API reference](https://lassen.site/docs/api) when commands change.
+
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 bun run verify

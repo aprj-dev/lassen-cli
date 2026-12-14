@@ -13,7 +13,9 @@ const staging = mkdtempSync(join(dest, 'build-'));
 try {
   const work = join(staging, 'package');
   mkdirSync(work);
-  copyFileSync(join(import.meta.dir, '../packages/lassen-cli/package.json'), join(work, 'package.json'));
+  for (const file of ['package.json', 'README.md']) {
+    copyFileSync(join(import.meta.dir, '../packages/lassen-cli', file), join(work, file));
+  }
   await Bun.build({
     entrypoints: [join(import.meta.dir, '../public/cli/lassen.mjs')],
     target: 'bun', outdir: work, naming: 'lassen.mjs', throw: true,
