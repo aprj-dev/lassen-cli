@@ -108,6 +108,8 @@ export function openMcpAccount() {
     account: () => api(session, resources.account.get),
     assistant: () => api(session, resources.assistant.get),
     calendarRevision: () => api(session, resources['calendar-revision'].get),
+    integrations: () => api(session, resources.integrations.get),
+    planIntegrations: change => api(session, actions['integrations-plan'], 'POST', change),
     async calendarLink(company, provider) {
       const result = await api(session, actions['calendar-connect'], 'POST', { provider });
       const expected = new URL('/api/cli/calendar-consent', session.origin);
@@ -130,15 +132,17 @@ function openBrowser(url) {
 }
 
 async function login(args) {
-  if (new Set(args).size !== args.length || args.some(arg => arg !== '--no-open' && arg !== '--read-only')) {
-    throw new CliUsageError('Use lassen login [--no-open] [--read-only].');
+  if (new Set(args).size !== args.length || args.some(arg => !['--no-open', '--read-only', '--calls'].includes(arg))) {
+    throw new CliUsageError('Use lassen login [--no-open] [--read-only] [--calls].');
   }
+  const calls = args.includes('--calls');
   const scope = args.includes('--read-only') ? 'read' : 'setup';
   const issued = Date.now();
   const session = { origin: serverOrigin(), token: `atc_${scope}_${issued}_${randomBytes(32).toString('base64url')}` };
   const digest = createHash('sha256').update(session.token).digest('hex');
   const url = new URL('/api/cli/authorize', session.origin);
   url.searchParams.set('request', `${scope}.${issued}.${digest}`);
+  if (calls) url.searchParams.set('calls', '1');
   process.stderr.write(`Open ${url.href}\nApprove access, then enter the code from your browser: `);
   const input = createInterface({ input: process.stdin, terminal: false });
   const deadline = setTimeout(() => input.close(), Math.max(0, issued + APPROVAL_WINDOW_MS - Date.now()));
@@ -154,6 +158,9 @@ async function login(args) {
         continue;
       }
       saveSession(session);
+      if (calls && approval.callResults !== true) {
+        process.stderr.write('Connected without call results. To request access again, run lassen login --calls and open the link it prints.\n');
+      }
       return approval;
     }
   } finally {
@@ -292,6 +299,11 @@ async function setupPlan(session, account, steps, definition) {
     if (changes.assistant.instructions?.after === '') warnings.push('This will clear the existing receptionist instructions.');
   }
   if (definition.calendar) changes.calendar = await planCalendar(session, definition.calendar, warnings);
+  if (definition.integrations) {
+    const plan = await api(session, actions['integrations-plan'], 'POST', definition.integrations);
+    changes.integrations = plan.changes;
+    warnings.push(...plan.warnings);
+  }
   const other = steps.filter(step => !Object.hasOwn(changes, step));
   if (other.length) warnings.push('Review these sections in the setup file: ' + other.join(', ') + '.');
   return { business: account.business, steps, account, changes, warnings };
@@ -330,11 +342,29 @@ async function setup(session, mode, definition) {
   return { business: account.business, completed };
 }
 
+const callFilters = { '--limit': 'limit', '--since': 'since', '--before': 'before' };
+
+// `get calls <id>` reads one call. Otherwise the server checks each filter.
+function callsOperation(args) {
+  const path = operationFor('calls', 'get');
+  if (args.length === 1 && !args[0].startsWith('-')) return `${path}?${new URLSearchParams({ id: args[0] })}`;
+  const query = new URLSearchParams();
+  for (let index = 0; index < args.length; index += 2) {
+    const [flag, value] = [args[index], args[index + 1]];
+    if (!Object.hasOwn(callFilters, flag) || value === undefined || value.startsWith('--') || query.has(callFilters[flag])) {
+      throw new CliUsageError('Use lassen get calls [<call-id>] or lassen get calls [--limit <1-50>] [--since <date>] [--before <call-id>].');
+    }
+    query.set(callFilters[flag], value);
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
 export async function accountCommand(command, args, readFile, readDraft) {
   if (command === 'login') return login(args);
   const [name, file] = args;
   let operation;
   if (command === 'setup' && args.length === 2 && ['plan', 'apply'].includes(name)) operation = 'setup';
+  else if (command === 'get' && name === 'calls') operation = callsOperation(args.slice(1));
   else if (command === 'get' && name === 'calendar-calendars' && args.length === 2) {
     operation = `${operationFor(name, 'get')}?${new URLSearchParams({ id: file })}`;
   } else if (command === 'delete' && name === 'agent' && args.length === 2) {

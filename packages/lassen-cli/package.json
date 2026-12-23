@@ -1,6 +1,6 @@
 {
   "name": "@aprj.dev/lassen-cli",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Connect to a Lassen business and configure its AI receptionist.",
   "type": "module",
   "bin": {

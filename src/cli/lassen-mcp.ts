@@ -24,6 +24,51 @@ const booking = {
   serviceName: z.string().min(1).max(120).describe('Service to book, such as a tune-up.'),
   durationMinutes: z.int().min(5).max(MAX_DURATION_MINUTES).describe('Length of a single appointment in minutes.'),
 };
+const text = (max: number) => z.string().trim().min(2).max(max);
+const integrationDraft = {
+  transfers: z.array(z.strictObject({
+    department: text(64).describe('Team name callers hear, such as Billing. Reusing a saved name edits that team.'),
+    destination: z.string().min(10).max(32).describe('US or Canadian phone number the owner provided for this team.'),
+    condition: text(180).describe('Which calls this team takes, such as invoices and refunds.'),
+    schedule: z.enum(['always', 'business_hours', 'after_hours']).describe('Set business hours for business_hours or after_hours.'),
+  })).min(1).max(12).optional().describe('Teams to add or edit. Other saved teams stay as they are.'),
+  businessHours: z.strictObject({
+    timezone: z.string().min(1).max(100).describe('IANA time zone, such as America/New_York.'),
+    weekly: z.partialRecord(z.enum(WEEKDAYS), z.array(range).max(4)),
+  }).optional().describe('Opening hours for transfers. Replaces the saved hours. Omitted days are closed.'),
+  webhooks: z.array(z.strictObject({
+    name: text(64).describe('Reusing a saved name edits that webhook.'),
+    description: text(220).describe('What the webhook does. For one used during a call, say when the receptionist should use it.'),
+    url: z.url({ protocol: /^https$/ }).max(512), method: z.enum(['GET', 'POST']),
+    trigger: z.enum(['during_call_tool', 'post_call_summary']).describe('Run the webhook during a call or send results after the call.'),
+  })).min(1).max(10).optional().describe('Webhooks to add or edit. Never include a secret. The owner adds it when reviewing.'),
+  questions: z.array(z.strictObject({
+    label: text(48).describe('Short name for the answer. Reusing a saved label edits that question.'),
+    description: text(180).describe('What the receptionist should ask.'),
+    type: z.enum(['text', 'enum', 'boolean', 'phone_or_email']),
+    options: z.array(z.string().trim().min(1).max(48)).max(10).optional().describe('At least two choices for enum.'),
+    required: z.boolean(),
+  })).min(1).max(16).optional().describe('Add or edit questions for callers. Other questions stay unchanged.'),
+};
+type Saved = { id: string; name?: string; department?: string; label?: string };
+
+/** Use the saved id for a name that is already there, or make a new one that is free. */
+function withIds<T extends Record<string, unknown>>(items: T[], saved: Saved[], nameKey: 'name' | 'department' | 'label') {
+  const key = (value: unknown) => String(value).trim().toLowerCase();
+  const names = new Set(items.map(item => key(item[nameKey])));
+  if (names.size !== items.length) throw new Error('Use each name once.');
+  const taken = new Set(saved.map(item => item.id));
+  const edits: string[] = [];
+  return { edits, items: items.map(item => {
+    const existing = saved.find(other => key(other[nameKey]) === key(item[nameKey]));
+    if (existing) { edits.push(String(existing[nameKey])); return { id: existing.id, ...item }; }
+    const base = (key(item[nameKey]).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'item').padEnd(2, '0');
+    let id = base;
+    for (let count = 2; taken.has(id); count += 1) id = `${base}-${count}`;
+    taken.add(id);
+    return { id, ...item };
+  }) };
+}
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const review = 'Show the complete setup to the owner. Nothing was saved. Only the owner should run lassen setup plan and lassen setup apply after review.';
 
@@ -119,6 +164,41 @@ export function serveAccountTools() {
       };
       return result({ setup: { businessId, calendar },
         review: 'Applying this enables booking and replaces weekly hours. Omitted days close. Verify the calendar, provider time zone and reply-to email first. ' + review });
+    });
+
+    server.registerTool('prepare_lassen_integrations', {
+      title: 'Draft transfers, business hours, webhooks and questions', annotations,
+      description: 'Draft team transfers, business hours, webhooks and questions for the owner to review. Add items or edit them by name. The tool checks the draft against the account without saving changes, dialing numbers or calling webhooks.',
+      inputSchema: z.strictObject({ businessId, ...integrationDraft }),
+      outputSchema: z.strictObject({
+        setup: z.strictObject({ businessId, integrations: z.looseObject({}) }),
+        edits: z.array(z.string()).describe('Names of saved items this draft would change.'),
+        warnings: z.array(z.string()), review: z.string(),
+      }),
+    }, async ({ businessId, transfers, businessHours, webhooks, questions }) => {
+      checkBusiness(businessId, (await connection.status()).business.id);
+      if (!transfers && !businessHours && !webhooks && !questions) throw new Error('Include at least one change.');
+      const saved = await connection.integrations();
+      const rules = transfers && withIds(transfers, saved.transferRules, 'department');
+      const hooks = webhooks && withIds(webhooks, saved.webhooks, 'name');
+      const fields = questions && withIds(questions, saved.customFields, 'label');
+      const add = {
+        ...(rules && { transferRules: rules.items.map(item => ({ ...item, enabled: true })) }),
+        ...(hooks && { webhooks: hooks.items.map(item => ({ ...item, enabled: true })) }),
+        ...(fields && { customFields: fields.items }),
+      };
+      const integrations = {
+        ...(businessHours && { businessHours }), ...(Object.keys(add).length > 0 && { add }),
+      };
+      // The preview's before-and-after values can hold saved phone numbers, so only its warnings are passed on.
+      const plan = await connection.planIntegrations(integrations);
+      checkBusiness(businessId, plan.companyId);
+      return result({
+        setup: { businessId, integrations },
+        edits: [rules, hooks, fields].flatMap(list => list?.edits ?? []),
+        warnings: plan.warnings,
+        review: 'Applying this draft changes how the receptionist handles live calls. Confirm every phone number and web address with the owner. ' + review,
+      });
     });
 
     server.registerTool('get_lassen_calendar_link', {

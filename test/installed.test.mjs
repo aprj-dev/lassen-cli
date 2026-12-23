@@ -58,7 +58,7 @@ test('the installed server pins one read grant, checks revisions and never saves
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(req) {
-      requests.push(req.method);
+      requests.push(req.method + ' ' + new URL(req.url).pathname);
       if (req.headers.get('authorization') !== 'Bearer ' + token || revoked) {
         return Response.json({ error: 'Expired read grant' }, { status: 401 });
       }
@@ -71,6 +71,14 @@ test('the installed server pins one read grant, checks revisions and never saves
         case '/api/cli/assistant':
           return Response.json({ companyId: id, revision: '3', appliedRevision: '3', timezone: null,
             instructions: 'private instructions', greeting: 'private greeting' });
+        case '/api/cli/integrations':
+          return Response.json({ transferRules: [{ id: 'billing', department: 'Billing', destination: '+18435550123' }],
+            webhooks: [], customFields: [], mcpServers: [], updatedAt: null });
+        case '/api/cli/integrations/plan':
+          return Response.json({ companyId: id, updatedAt: null, warnings: ['Set your business hours.'],
+            changes: { transferRules: { changed: [{ changes: { destination: { before: '+18435550123' } } }] } } });
+        case '/api/cli/calls':
+          return Response.json({ error: 'This CLI session cannot read call results.' }, { status: 403 });
         case '/api/cli/calendar/revision':
           return Response.json({ companyId: id, revision: '7' });
         default:
@@ -91,7 +99,8 @@ test('the installed server pins one read grant, checks revisions and never saves
     chmodSync(path, 0o600);
     await client.connect(new StdioClientTransport({ command: cli, args: ['mcp'], env, cwd: root }));
     assert.deepEqual((await client.listTools()).tools.map(t => t.name).sort(), [
-      'get_lassen_business', 'get_lassen_calendar_link', 'prepare_lassen_booking', 'prepare_lassen_receptionist',
+      'get_lassen_business', 'get_lassen_calendar_link', 'prepare_lassen_booking', 'prepare_lassen_integrations',
+      'prepare_lassen_receptionist',
     ]);
     const call = (name, args = {}) => client.callTool({ name, arguments: args });
     const initial = await call('get_lassen_business');
@@ -121,9 +130,20 @@ test('the installed server pins one read grant, checks revisions and never saves
     assert.equal(hours.expectedRevision, '7');
     assert.deepEqual(hours.weeklyHours.mon, [{ start: 1380, end: 1440 }]);
     assert.ok((await call('prepare_lassen_booking', { ...booking, durationMinutes: 90 })).isError);
+    save(token);
+    const team = { destination: '(843) 555-0188', condition: 'Invoices', schedule: 'always' };
+    const teams = await call('prepare_lassen_integrations', { businessId: id,
+      transfers: [{ department: 'billing', ...team }, { department: 'Service desk', ...team }] });
+    assert.ok(!teams.isError, teams.content[0].text);
+    assert.deepEqual(teams.structuredContent.setup.integrations.add.transferRules.map(rule => rule.id), ['billing', 'service-desk']);
+    assert.deepEqual(teams.structuredContent.edits, ['Billing']);
+    assert.ok(!JSON.stringify(teams).includes('+18435550123'), 'saved phone numbers stay out of the draft');
+    const calls = await execute(cli, 'get', 'calls', '--limit', '5');
+    assert.equal(calls.code, 1);
+    assert.match(calls.err, /cannot read call results/);
     revoked = true;
     assert.ok((await call('get_lassen_business')).isError);
-    assert.ok(requests.every(method => method === 'GET'));
+    assert.deepEqual([...new Set(requests.filter(request => !request.startsWith('GET ')))], ['POST /api/cli/integrations/plan']);
   } finally {
     await client.close();
     server.stop(true);
