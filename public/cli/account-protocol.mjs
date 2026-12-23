@@ -28,12 +28,15 @@ export const resources = {
   sms: { get: 'sms', set: 'sms' },
   texts: { get: 'texts', set: 'texts' },
   autotopup: { get: 'autotopup' },
+  // Needs its own owner approval: `lassen login --calls`.
+  calls: { get: 'calls' },
 };
 
 export const actions = {
   'agent-create': 'agents',
   architect: 'agents/architect',
   'mcp-discover': 'integrations/mcp-discover',
+  'integrations-plan': 'integrations/plan',
   'calendar-disconnect': 'calendar/external-disconnect',
   'phone-setup': 'phone/setup',
   'phone-availability': 'phone/availability',

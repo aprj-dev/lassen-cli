@@ -6,11 +6,15 @@ import { DRAFT_VERSION, draftSchema, MAX_DRAFT_BYTES, parseDraftFile } from './d
 
 const usage = `Lassen CLI
 
-  login [--no-open] [--read-only]  Connect a Lassen business in your browser.
+  login [--no-open] [--read-only] [--calls]
+                                 Connect your lassen business in the browser.
+                                 --calls requests separate approval to read call results.
   status                         Show the connected business and permissions.
   mcp                            Serve read and planning tools locally over stdio.
   get <resource>                 Read account setup state.
   get calendar-calendars <id>    List calendars on an external connection.
+  get calls [<call-id>]          Read one call result or list calls with --limit <1-50>,
+                                 --since <date> and --before <call-id>.
   delete agent <id>              Remove a draft agent without a phone number.
   delete phone-line <id>         Release or disconnect an additional phone line.
   apply <draft.json>             Apply a receptionist draft and report its revision.
